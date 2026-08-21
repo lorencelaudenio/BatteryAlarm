@@ -13,6 +13,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var timer: Timer?
     var audioPlayer: AVAudioPlayer?
     var isAlarming = false
+    var hasPlayedFullChargeSound = false
 
     // Low-battery threshold (0-100). Override without recompiling via:
     //   defaults write com.example.batteryalarm BatteryAlarmThreshold -int 15
@@ -83,6 +84,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.button?.toolTip = "Battery: \(info.level)%\(info.charging ? " (Charging)" : "")"
         statusMenuItem.title = "Battery: \(info.level)%\(info.charging ? " (Charging)" : "")"
 
+        if info.level >= 100 && info.charging {
+            if !hasPlayedFullChargeSound {
+                playFullChargeSound()
+                hasPlayedFullChargeSound = true
+            }
+        } else {
+            hasPlayedFullChargeSound = false
+        }
+
         if info.level <= threshold && !info.charging {
             if !isAlarming {
                 startAlarm(level: info.level)
@@ -96,10 +106,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Draws a horizontal battery glyph (nub on the right, like the shape
     /// of the battery itself) with the percentage rendered as text inside
-    /// the body, color-coded by charge level. Pass `level: nil` for the
+    /// the body. Pass `level: nil` for the
     /// "unknown" state shown before the first reading comes back.
     func batteryIcon(level: Int?, charging: Bool) -> NSImage {
-        let width: CGFloat = 40
+        let width: CGFloat = 28
         let height: CGFloat = 16
 
         let image = NSImage(size: NSSize(width: width, height: height), flipped: false) { _ in
@@ -109,47 +119,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             bodyPath.lineWidth = 1.3
             bodyPath.stroke()
 
-            // terminal nub, to the right of the body
             let nubRect = NSRect(x: bodyRect.maxX + 1.5, y: bodyRect.midY - 2.75, width: 2, height: 5.5)
             NSBezierPath(roundedRect: nubRect, xRadius: 1, yRadius: 1).fill()
 
-            if let level = level {
-                let clamped = max(0, min(100, level))
-                let inset: CGFloat = 2
-                let innerRect = bodyRect.insetBy(dx: inset, dy: inset)
-                let fillWidth = innerRect.width * CGFloat(clamped) / 100.0
+            let clampedLevel = level.map { max(0, min(100, $0)) }
+            if let clampedLevel {
+                let innerRect = bodyRect.insetBy(dx: 2, dy: 2)
                 let fillRect = NSRect(x: innerRect.minX, y: innerRect.minY,
-                                       width: max(fillWidth, clamped > 0 ? 2 : 0), height: innerRect.height)
-
+                                      width: max(innerRect.width * CGFloat(clampedLevel) / 100.0,
+                                                 clampedLevel > 0 ? 2 : 0),
+                                      height: innerRect.height)
                 let fillColor: NSColor
                 if charging {
                     fillColor = .systemBlue
-                } else if clamped <= 20 {
+                } else if clampedLevel <= 20 {
                     fillColor = .systemRed
-                } else if clamped <= 50 {
+                } else if clampedLevel <= 50 {
                     fillColor = .systemYellow
                 } else {
                     fillColor = .systemGreen
                 }
                 fillColor.setFill()
                 NSBezierPath(roundedRect: fillRect, xRadius: 1.5, yRadius: 1.5).fill()
-
-                // Percentage centered inside the body: black text with a white
-                // stroke outline so it stays legible over any fill color.
-                let text = "\(clamped)"
-                let font = NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .bold)
-                let attrs: [NSAttributedString.Key: Any] = [
-                    .font: font,
-                    .foregroundColor: NSColor.black,
-                    .strokeColor: NSColor.white,
-                    .strokeWidth: -3.0
-                ]
-                let attrString = NSAttributedString(string: text, attributes: attrs)
-                let textSize = attrString.size()
-                let origin = NSPoint(x: bodyRect.midX - textSize.width / 2,
-                                      y: bodyRect.midY - textSize.height / 2)
-                attrString.draw(at: origin)
             }
+
+            let text = clampedLevel.map(String.init) ?? "--"
+            let font = NSFont.monospacedDigitSystemFont(ofSize: 7.5, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.white
+            ]
+            let attrString = NSAttributedString(string: text, attributes: attrs)
+            let textSize = attrString.size()
+            let origin = NSPoint(x: bodyRect.midX - textSize.width / 2,
+                                  y: bodyRect.midY - textSize.height / 2)
+            attrString.draw(at: origin)
 
             return true
         }
@@ -185,6 +189,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             audioPlayer = try AVAudioPlayer(contentsOf: url)
             audioPlayer?.numberOfLoops = -1
+            audioPlayer?.volume = 1.0
+            audioPlayer?.play()
+        } catch {
+            NSSound.beep()
+        }
+    }
+
+    func playFullChargeSound() {
+        let soundPath = "/System/Library/Sounds/Glass.aiff"
+        let url = URL(fileURLWithPath: soundPath)
+        do {
+            audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer?.numberOfLoops = 0
             audioPlayer?.volume = 1.0
             audioPlayer?.play()
         } catch {
