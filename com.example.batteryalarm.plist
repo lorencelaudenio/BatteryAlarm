@@ -8,6 +8,8 @@
     <key>ProgramArguments</key>
     <array>
         <string>/Applications/BatteryAlarm.app/Contents/MacOS/BatteryAlarm</string>
+        <!-- Hidden watcher mode — no Settings window at login -->
+        <string>--autostart</string>
     </array>
 
     <!-- Launch once at login -->
