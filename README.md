@@ -1,8 +1,9 @@
 # 🔋 BatteryAlarm
 
-A lightweight macOS menu bar app that sounds an alarm when your battery drops
-to 20% (or a threshold you choose) — no App Store, no third-party
-dependencies, build and sign it yourself.
+A lightweight macOS background app that sounds an alarm when your battery drops
+to a chosen threshold while unplugged, and optionally chimes when it reaches
+full charge — no App Store, no third-party dependencies, build and sign it
+yourself.
 
 Built for **macOS 12 Monterey** and later (Intel and Apple Silicon), entirely
 from the command line with `swiftc` — no Xcode project required.
@@ -15,15 +16,19 @@ from the command line with `swiftc` — no Xcode project required.
 
 ## Features
 
-- 🔋 Custom menu bar icon — a horizontal battery glyph with the live
-  percentage rendered inside it, color-coded (green / yellow / red / blue
-  while charging)
-- 🔔 Looping alarm sound + system notification when charge drops to the
+- 🔋 **Background-only** — no Dock icon, no menu bar. Runs as a hidden watcher.
+- ⚙️ **Settings window** — open the app (e.g. from Launchpad) to adjust:
+  - Low-battery alarm: enable/disable, threshold (0–100%), sound (18 built-in + "None")
+  - Full-charge chime: enable/disable, threshold (0–100%), sound (18 built-in + "None")
+  - Start/Stop Monitoring toggle
+  - Kill BatteryAlarm button (clean exit, won't auto-restart)
+- 🔔 **Looping alarm sound + system notification** when charge drops to the
   threshold while unplugged, auto-stopping once you plug in or recharge
-- ⚙️ Configurable threshold and poll interval
-- 📦 One-command build: universal binary, app icon, code signing, and a
+- 🔔 **Single full-charge chime + notification** when charge reaches the
+  threshold while charging
+- 📦 **One-command build**: universal binary, app icon, code signing, and a
   polished drag-to-install `.dmg` — all from a single script
-- 🚀 Optional autostart at login via a LaunchAgent
+- 🚀 **Autostart at login** via a LaunchAgent (auto-restarts if the app ever crashes)
 
 ## Requirements
 
@@ -49,8 +54,9 @@ chmod +x build.sh make_dmg.sh make_icns.sh install_autostart.sh "Install Battery
 open build/BatteryAlarm.app
 ```
 
-Allow the notification permission prompt on first launch, then look for the
-battery icon in your menu bar.
+Allow the notification permission prompt on first launch. The app runs hidden
+in the background — open it from Launchpad (or run it again) to open the
+Settings window and configure thresholds/sounds.
 
 > **Note:** GitHub's web uploader/downloader doesn't always preserve the
 > executable bit on shell scripts — if you get "permission denied," re-run
@@ -61,7 +67,7 @@ battery icon in your menu bar.
 ```
 BatteryAlarm/
 ├── Sources/
-│   └── main.swift                    # the whole app: menu bar item, battery polling, alarm
+│   └── main.swift                    # the whole app: settings window, battery polling, alarm
 ├── Resources/
 │   ├── Info.plist                     # bundle metadata, LSMinimumSystemVersion = 12.0
 │   └── AppIcon.iconset/                # source PNGs for every icon size macOS needs
@@ -180,7 +186,7 @@ time, or run `xattr -dr com.apple.quarantine build/BatteryAlarm.app`.
 **Simplest — System Settings:**
 General → Login Items & Extensions → **+** → select `BatteryAlarm.app`.
 
-**More control — LaunchAgent** (auto-restarts if the app ever crashes):
+**More control — LaunchAgent** (auto-restarts on crash, but leaves clean quit alone):
 
 ```bash
 cp -R build/BatteryAlarm.app /Applications/
@@ -193,28 +199,46 @@ To remove it later:
 ./install_autostart.sh uninstall
 ```
 
+> The installed LaunchAgent uses `KeepAlive = { SuccessfulExit = false }`, so
+> the app restarts automatically if it crashes, but a clean quit (from the
+> Settings window's Kill button, or from manually re-running the app) will
+> **not** cause launchd to restart it.
+
 ## Customizing
 
-- **Threshold** — defaults to 20%. Change without recompiling:
+- **Thresholds & sounds** — defaults are low battery = 20% with `Sosumi`,
+  full charge = 100% with `Glass`. Change them in the Settings window; they're
+  persisted per-user in `UserDefaults`
+  (`~/Library/Preferences/com.example.batteryalarm.plist`).
+- All settings can also be set programmatically, e.g.:
   ```bash
-  defaults write com.example.batteryalarm BatteryAlarmThreshold -int 15
+  defaults write com.example.batteryalarm LowThreshold -int 15
+  defaults write com.example.batteryalarm LowSound -string "Submarine"
+  defaults write com.example.batteryalarm FullEnabled -bool true
   ```
+  (The watcher picks up new values on its next poll, within 30 seconds.)
 - **Poll interval** — edit `pollInterval` in `Sources/main.swift` (default 30s).
-- **Alarm sound** — edit `soundPath` in `playLoopingSound()`; any file under
-  `/System/Library/Sounds/` works, or bundle your own `.aiff`/`.caf` into
-  `Resources/` and reference it via `Bundle.main.path(forResource:ofType:)`.
+- **Sound files** — the pop-up lists macOS built-in sounds in
+  `/System/Library/Sounds/`, plus "None" to silence the alarm while keeping
+  the notification banner.
 
 ## How it works
 
 - Battery level + charging state come from IOKit's Power Sources API
   (`IOPSCopyPowerSourcesInfo` / `IOPSCopyPowerSourcesList`), polled every 30s.
-- When capacity ≤ threshold **and** the Mac isn't on AC power, it loops
-  `/System/Library/Sounds/Sosumi.aiff` via `AVAudioPlayer` and posts a
-  `UNUserNotificationCenter` banner.
-- The alarm stops automatically once you plug in or the level rises back
-  above the threshold, or you can stop it manually from the menu bar item.
-- The app runs as an accessory (`LSUIElement = true`), so it lives only in
-  the menu bar — no Dock icon, no regular app window.
+- When on battery and capacity drops to/below the low threshold, it loops the
+  chosen sound via `AVAudioPlayer` and posts a `UNUserNotificationCenter`
+  banner. The alarm stops once you plug in or the level rises above the
+  threshold.
+- When charging and capacity reaches the full-charge threshold, it plays a
+  single chime + banner (once, until it drops below or unplugs).
+- The app runs as an accessory (`LSUIElement = true`), so no Dock icon — it
+  lives in the background. Launch it by hand to open the Settings window.
+- A **LaunchAgent** (`com.example.batteryalarm.plist`) starts it hidden at
+  login with `--autostart` and restarts it **only if it crashes** (non-zero
+  exit). The LaunchAgent uses `KeepAlive = { SuccessfulExit = false }` so a
+  clean quit (exit 0) — from the Settings window's Kill button, or from
+  manually re-running the app — does **not** trigger a relaunch.
 
 ## License
 
