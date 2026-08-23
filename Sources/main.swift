@@ -3,13 +3,14 @@ import IOKit.ps
 import AVFoundation
 import UserNotifications
 
-/// Menu-bar app that watches battery percentage via IOKit's Power Sources
+/// Background app that watches battery percentage via IOKit's Power Sources
 /// API and plays a looping alarm sound (+ a notification banner) whenever
 /// the battery drops to or below `threshold` percent while unplugged.
+///
+/// It runs with no UI (no Dock icon, no menu bar item). Quit it from the
+/// terminal with: killall BatteryAlarm
 class AppDelegate: NSObject, NSApplicationDelegate {
 
-    var statusItem: NSStatusItem!
-    var statusMenuItem: NSMenuItem!
     var timer: Timer?
     var audioPlayer: AVAudioPlayer?
     var isAlarming = false
@@ -27,32 +28,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-
-        // The native macOS battery icon already shows the live percentage, so
-        // instead of drawing our own battery glyph we use a single, unobtrusive
-        // status item. It exists purely to keep the menu (Test/Stop Alarm, Quit)
-        // reachable — full battery details live in its tooltip.
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "⚡"
-        statusItem.button?.toolTip = "BatteryAlarm"
-
-        let menu = NSMenu()
-
-        statusMenuItem = NSMenuItem(title: "Battery: --%", action: nil, keyEquivalent: "")
-        statusMenuItem.isEnabled = false
-        menu.addItem(statusMenuItem)
-
-        let thresholdItem = NSMenuItem(title: "Alarm threshold: \(threshold)%", action: nil, keyEquivalent: "")
-        thresholdItem.isEnabled = false
-        menu.addItem(thresholdItem)
-
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "Test Alarm", action: #selector(testAlarm), keyEquivalent: "t")
-        menu.addItem(withTitle: "Stop Alarm", action: #selector(stopAlarmAction), keyEquivalent: "s")
-        menu.addItem(NSMenuItem.separator())
-        menu.addItem(withTitle: "Quit", action: #selector(quit), keyEquivalent: "q")
-
-        statusItem.menu = menu
 
         checkBattery()
         timer = Timer.scheduledTimer(withTimeInterval: pollInterval, repeats: true) { [weak self] _ in
@@ -80,13 +55,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func checkBattery() {
-        guard let info = getBatteryInfo() else {
-            statusItem.button?.toolTip = "Battery: unknown"
-            return
-        }
-
-        statusItem.button?.toolTip = "Battery: \(info.level)%\(info.charging ? " (Charging)" : "")"
-        statusMenuItem.title = "Battery: \(info.level)%\(info.charging ? " (Charging)" : "")"
+        guard let info = getBatteryInfo() else { return }
 
         if info.level >= 100 && info.charging {
             if !hasPlayedFullChargeSound {
@@ -112,14 +81,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isAlarming = true
         playLoopingSound()
         sendNotification(level: level)
-    }
-
-    @objc func testAlarm() {
-        startAlarm(level: threshold)
-    }
-
-    @objc func stopAlarmAction() {
-        stopAlarmInternal()
     }
 
     func stopAlarmInternal() {
@@ -162,14 +123,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
     }
-
-    @objc func quit() {
-        NSApplication.shared.terminate(self)
-    }
 }
 
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory) // menu-bar only, no Dock icon
+app.setActivationPolicy(.accessory) // background only — no Dock icon
 app.run()
